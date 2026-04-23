@@ -224,6 +224,18 @@ export default function sessionSummaryExtension(pi: ExtensionAPI) {
 	// -- Widget rendering -------------------------------------------------
 
 	function updateWidget(ctx: ExtensionContext) {
+		try {
+			updateWidgetInner(ctx);
+		} catch (err: any) {
+			// Stale ctx after session replacement/reload, or UI gone away. Swallow.
+			if (!String(err?.message || err).includes("stale")) {
+				// Unexpected error -- surface via lastError for debugging but don't crash turn
+				lastError = String(err?.message || err).slice(0, 100);
+			}
+		}
+	}
+
+	function updateWidgetInner(ctx: ExtensionContext) {
 		if (!ctx.hasUI) return;
 		if (!config.showWidget) {
 			ctx.ui.setWidget("session-summary", undefined);
