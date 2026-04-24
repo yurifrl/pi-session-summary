@@ -1,8 +1,21 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync, appendFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { complete } from "@earendil-works/pi-ai";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
+
+// -- Debug logging --------------------------------------------------------
+// Logs every error to ~/.pi/agent/session-summary.log so stale-ctx and other
+// silently-swallowed failures are visible for diagnosis. Truncated to 1MB.
+
+function logErr(where: string, err: unknown): void {
+	try {
+		const path = join(getAgentDir(), "session-summary.log");
+		const msg = err instanceof Error ? `${err.name}: ${err.message}\n${err.stack || ""}` : String(err);
+		const line = `[${new Date().toISOString()}] [${where}] ${msg}\n`;
+		appendFileSync(path, line);
+	} catch { /* logging must never throw */ }
+}
 
 // -- Configuration --------------------------------------------------------
 
@@ -227,6 +240,7 @@ export default function sessionSummaryExtension(pi: ExtensionAPI) {
 		try {
 			updateWidgetInner(ctx);
 		} catch (err: any) {
+			logErr("updateWidget", err);
 			// Stale ctx after session replacement/reload, or UI gone away. Swallow.
 			if (!String(err?.message || err).includes("stale")) {
 				// Unexpected error -- surface via lastError for debugging but don't crash turn
@@ -444,13 +458,15 @@ export default function sessionSummaryExtension(pi: ExtensionAPI) {
 								const mode = shouldResummarize ? "resummarize" : "incremental";
 								latestCtx.ui.notify(`[summary:${mode}] ${lastSummary}`, "info");
 							}
-						} catch {
-							// ctx/pi became stale between the check and use -- ignore
+						} catch (e) {
+							// ctx/pi became stale between the check and use -- log + ignore
+							logErr("setSessionName/notify", e);
 						}
 					}
 				}
 			})
 			.catch((err) => {
+				logErr("complete", err);
 				const msg = err?.message || String(err);
 				// err.name is usually just "Error" -- useless; prefer code/status/message
 				const code = err?.code || err?.status || msg.slice(0, 80);
@@ -464,8 +480,9 @@ export default function sessionSummaryExtension(pi: ExtensionAPI) {
 				if (latestCtx && !isCtxStale(latestCtx)) {
 					try {
 						updateWidget(latestCtx);
-					} catch {
+					} catch (e) {
 						// ctx went stale mid-update -- nothing to render into
+						logErr("finally.updateWidget", e);
 					}
 				}
 			});
